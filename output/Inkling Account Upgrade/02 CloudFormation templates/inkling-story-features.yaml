@@ -1,0 +1,371 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Scheduled Inkling stories, private archive, email delivery and neural narration.
+
+Parameters:
+  CodeBucket:
+    Type: String
+    Description: Private S3 bucket in this region containing the features ZIP.
+  CodeKey:
+    Type: String
+    Description: S3 object key of the features ZIP. Use a new key for each release.
+  GeneratorFunctionName:
+    Type: String
+    Default: inkling-groq-generator
+  ScheduleEnabled:
+    Type: String
+    AllowedValues: ['false', 'true']
+    Default: 'false'
+    Description: Enable the legacy shared morning poem. Personal schedules run independently.
+  CognitoUserPoolId:
+    Type: String
+    Default: ap-south-1_IK4DExFfM
+  StorySenderEmail:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^[^@\s]+@[^@\s]+\.[^@\s]+$'
+    Description: SES-verified sender email address in this region.
+  StoryRecipientEmail:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^[^@\s]+@[^@\s]+\.[^@\s]+$'
+    Description: Personal destination. Verify it in SES too while in the sandbox.
+  SesConfigurationSetName:
+    Type: String
+    Default: my-first-configuration-set
+    AllowedPattern: '^[A-Za-z0-9_-]{0,64}$'
+    Description: Name of the SES sender identity's default configuration set. Leave blank if it has none.
+  PollyVoice:
+    Type: String
+    Default: Kajal
+    AllowedValues: [Kajal, Joanna, Matthew]
+
+Rules:
+  SharedRecipientRequiresSender:
+    Assertions:
+      - Assert: !Or
+          - !Equals [!Ref StoryRecipientEmail, '']
+          - !Not [!Equals [!Ref StorySenderEmail, '']]
+        AssertDescription: A shared recipient requires a sender. Personal emails use the account address.
+
+Conditions:
+  RunDaily: !Equals [!Ref ScheduleEnabled, 'true']
+  SendEmail: !Not [!Equals [!Ref StorySenderEmail, '']]
+  HasSesConfigurationSet: !Not [!Equals [!Ref SesConfigurationSetName, '']]
+
+Resources:
+  StoryAssets:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireCachedAudio
+            Status: Enabled
+            Prefix: audio/
+            ExpirationInDays: 7
+
+  StoryTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: feed, AttributeType: S}
+        - {AttributeName: storyDate, AttributeType: S}
+      KeySchema:
+        - {AttributeName: feed, KeyType: HASH}
+        - {AttributeName: storyDate, KeyType: RANGE}
+
+  AccountsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: owner, AttributeType: S}
+        - {AttributeName: record, AttributeType: S}
+        - {AttributeName: queueIndex, AttributeType: S}
+        - {AttributeName: dueAt, AttributeType: N}
+      KeySchema:
+        - {AttributeName: owner, KeyType: HASH}
+        - {AttributeName: record, KeyType: RANGE}
+      GlobalSecondaryIndexes:
+        - IndexName: DueSchedules
+          KeySchema:
+            - {AttributeName: queueIndex, KeyType: HASH}
+            - {AttributeName: dueAt, KeyType: RANGE}
+          Projection: {ProjectionType: ALL}
+
+  FailedStories:
+    Type: AWS::SQS::Queue
+    Properties:
+      SqsManagedSseEnabled: true
+      MessageRetentionPeriod: 1209600
+
+  StoryQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      SqsManagedSseEnabled: true
+      VisibilityTimeout: 360
+      MessageRetentionPeriod: 345600
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt FailedStories.Arn
+        maxReceiveCount: 5
+
+  WorkerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole'
+      Policies:
+        - PolicyName: GenerateAndDeliverDailyStory
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [sqs:ReceiveMessage, sqs:DeleteMessage, sqs:GetQueueAttributes]
+                Resource: !GetAtt StoryQueue.Arn
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${GeneratorFunctionName}'
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:UpdateItem]
+                Resource: !GetAtt StoryTable.Arn
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem]
+                Resource: !GetAtt AccountsTable.Arn
+              - Effect: Allow
+                Action: cognito-idp:AdminGetUser
+                Resource: !Sub 'arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/${CognitoUserPoolId}'
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt StoryAssets.Arn
+              - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject]
+                Resource: !Sub '${StoryAssets.Arn}/daily/*'
+              - Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub '${StoryAssets.Arn}/scheduled/*'
+              - !If
+                - SendEmail
+                - Effect: Allow
+                  Action: ses:SendEmail
+                  Resource:
+                    - !Sub 'arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/${StorySenderEmail}'
+                    - !If
+                      - HasSesConfigurationSet
+                      - !Sub 'arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:configuration-set/${SesConfigurationSetName}'
+                      - !Ref AWS::NoValue
+                - !Ref AWS::NoValue
+
+  StoryWorker:
+    Type: AWS::Lambda::Function
+    Properties:
+      Runtime: python3.12
+      Handler: backend.daily_story.handler
+      Role: !GetAtt WorkerRole.Arn
+      Code: {S3Bucket: !Ref CodeBucket, S3Key: !Ref CodeKey}
+      Timeout: 60
+      Environment:
+        Variables:
+          STORY_TABLE: !Ref StoryTable
+          STORY_BUCKET: !Ref StoryAssets
+          STORY_SENDER: !Ref StorySenderEmail
+          STORY_RECIPIENT: !Ref StoryRecipientEmail
+          WRITER_ARN: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${GeneratorFunctionName}'
+          ACCOUNT_TABLE: !Ref AccountsTable
+          COGNITO_USER_POOL_ID: !Ref CognitoUserPoolId
+
+  DailyStoryQueueMapping:
+    Type: AWS::Lambda::EventSourceMapping
+    Properties:
+      EventSourceArn: !GetAtt StoryQueue.Arn
+      FunctionName: !Ref StoryWorker
+      BatchSize: 1
+
+  SchedulerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: scheduler.amazonaws.com}
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                'aws:SourceAccount': !Ref AWS::AccountId
+              ArnEquals:
+                'aws:SourceArn': !Sub 'arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule-group/${ScheduleGroup}'
+      Policies:
+        - PolicyName: SendToStoryQueue
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: sqs:SendMessage
+                Resource: [!GetAtt StoryQueue.Arn, !GetAtt FailedStories.Arn]
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !GetAtt ScheduleDispatcher.Arn
+
+  ScheduleGroup:
+    Type: AWS::Scheduler::ScheduleGroup
+
+  DailyStorySchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      GroupName: !Ref ScheduleGroup
+      ScheduleExpression: 'cron(0 7 * * ? *)'
+      ScheduleExpressionTimezone: Asia/Kolkata
+      FlexibleTimeWindow: {Mode: 'OFF'}
+      State: !If [RunDaily, ENABLED, DISABLED]
+      Target:
+        Arn: !GetAtt StoryQueue.Arn
+        RoleArn: !GetAtt SchedulerRole.Arn
+        Input: '{"scheduledTime":"<aws.scheduler.scheduled-time>"}'
+        DeadLetterConfig: {Arn: !GetAtt FailedStories.Arn}
+        RetryPolicy: {MaximumEventAgeInSeconds: 3600, MaximumRetryAttempts: 3}
+
+  DispatcherRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole'
+      Policies:
+        - PolicyName: DispatchDueStories
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: dynamodb:Query
+                Resource: !Sub '${AccountsTable.Arn}/index/DueSchedules'
+              - Effect: Allow
+                Action: dynamodb:UpdateItem
+                Resource: !GetAtt AccountsTable.Arn
+              - Effect: Allow
+                Action: sqs:SendMessage
+                Resource: !GetAtt StoryQueue.Arn
+
+  ScheduleDispatcher:
+    Type: AWS::Lambda::Function
+    Properties:
+      Runtime: python3.12
+      Handler: backend.account_stories.dispatch
+      Role: !GetAtt DispatcherRole.Arn
+      Code: {S3Bucket: !Ref CodeBucket, S3Key: !Ref CodeKey}
+      Timeout: 45
+      Environment:
+        Variables:
+          ACCOUNT_TABLE: !Ref AccountsTable
+          STORY_QUEUE_URL: !Ref StoryQueue
+
+  PersonalStoryClock:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      GroupName: !Ref ScheduleGroup
+      ScheduleExpression: rate(1 minute)
+      FlexibleTimeWindow: {Mode: 'OFF'}
+      Target:
+        Arn: !GetAtt ScheduleDispatcher.Arn
+        RoleArn: !GetAtt SchedulerRole.Arn
+        Input: '{}'
+        DeadLetterConfig: {Arn: !GetAtt FailedStories.Arn}
+        RetryPolicy: {MaximumEventAgeInSeconds: 300, MaximumRetryAttempts: 2}
+
+  FeatureApiRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole'
+      Policies:
+        - PolicyName: ReadDailyStoryAndNarrate
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: dynamodb:Query
+                Resource: !GetAtt StoryTable.Arn
+              - Effect: Allow
+                Action: [dynamodb:Query, dynamodb:PutItem, dynamodb:DeleteItem]
+                Resource: !GetAtt AccountsTable.Arn
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${GeneratorFunctionName}'
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt StoryAssets.Arn
+                Condition:
+                  StringLike: {'s3:prefix': 'audio/*'}
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: [!Sub '${StoryAssets.Arn}/daily/*', !Sub '${StoryAssets.Arn}/audio/*']
+              - Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub '${StoryAssets.Arn}/audio/*'
+              - Effect: Allow
+                Action: polly:SynthesizeSpeech
+                Resource: '*'
+
+  FeatureApi:
+    Type: AWS::Lambda::Function
+    Properties:
+      Runtime: python3.12
+      Handler: backend.story_features.handler
+      Role: !GetAtt FeatureApiRole.Arn
+      Code: {S3Bucket: !Ref CodeBucket, S3Key: !Ref CodeKey}
+      Timeout: 35
+      Environment:
+        Variables:
+          STORY_TABLE: !Ref StoryTable
+          STORY_BUCKET: !Ref StoryAssets
+          POLLY_VOICE: !Ref PollyVoice
+          ACCOUNT_TABLE: !Ref AccountsTable
+          STORY_SENDER: !Ref StorySenderEmail
+          WRITER_ARN: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${GeneratorFunctionName}'
+
+Outputs:
+  StoryFeaturesFunctionName:
+    Value: !Ref FeatureApi
+  StoryQueueUrl:
+    Value: !Ref StoryQueue
+  DeadLetterQueueUrl:
+    Value: !Ref FailedStories
+  ArchiveBucket:
+    Value: !Ref StoryAssets
+  StoryTableName:
+    Value: !Ref StoryTable
+  AccountsTableName:
+    Value: !Ref AccountsTable
+  StoryWorkerFunctionName:
+    Value: !Ref StoryWorker

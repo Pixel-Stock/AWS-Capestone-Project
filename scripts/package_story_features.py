@@ -5,7 +5,8 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
-MODULES = ('backend/daily_story.py', 'backend/story_features.py')
+MODULES = ('backend/daily_story.py', 'backend/story_features.py', 'backend/account_stories.py',
+           'backend/delivery_tracking.py')
 
 
 def main():

@@ -10,6 +10,7 @@ from functools import lru_cache
 import boto3
 from boto3.dynamodb.conditions import Key
 from botocore.config import Config
+from backend import account_stories
 
 logger = logging.getLogger(__name__)
 ENGINE = 'neural'
@@ -70,11 +71,40 @@ def handler(event, context):
             status, result = latest_story()
         elif route == 'POST /speech':
             status, result = narration(event)
+        elif route in {'POST /generate', 'GET /history', 'GET /schedules', 'PUT /schedules/{slot}'}:
+            claims = event.get('requestContext', {}).get('authorizer', {}).get('jwt', {}).get('claims', {})
+            subject = claims.get('sub')
+            if not subject:
+                return response(401, {'error': 'Sign in to use private history and schedules.'})
+            if route == 'POST /generate':
+                return account_stories.save_writing(subject, event)
+            if route == 'GET /history':
+                cursor = (event.get('queryStringParameters') or {}).get('cursor')
+                status, result = 200, account_stories.history(subject, cursor)
+            elif route == 'GET /schedules':
+                status, result = 200, {'items': account_stories.list_schedules(subject),
+                                      'emailAvailable': bool(os.environ.get('STORY_SENDER'))}
+            else:
+                username = claims.get('username')
+                if not username:
+                    return response(401, {'error': 'Sign out and sign in again to save a schedule.'})
+                if len(event.get('body') or '') > 4096:
+                    return response(413, {'error': 'Schedule request is too large.'})
+                slot = int((event.get('pathParameters') or {}).get('slot', '0'))
+                raw = event.get('body') or ''
+                settings = json.loads(base64.b64decode(raw, validate=True) if event.get('isBase64Encoded') else raw)
+                status, result = 200, {'item': account_stories.save_schedule(subject, username, slot, settings)}
         else:
             status, result = 404, {'error': 'Route not found.'}
+    except ValueError as error:
+        status, result = 422, {'error': str(error)}
     except Exception:
         logger.exception('Story feature request failed')
         status, result = 502, {'error': 'This Inkling feature is temporarily unavailable.'}
+    return response(status, result)
+
+
+def response(status, result):
     return {
         'statusCode': status,
         'headers': {'Content-Type': 'application/json', 'Cache-Control': 'no-store'},

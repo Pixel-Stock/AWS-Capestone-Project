@@ -18,9 +18,17 @@ Parameters:
     Type: String
     Default: ''
     Description: StoryFeaturesFunctionName output from the optional story features stack.
+  PersonalStoriesEnabled:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['false', 'true']
+    Description: Enable once the account features Lambda code and table are deployed.
 
 Conditions:
   EnableStoryFeatures: !Not [!Equals [!Ref StoryFeaturesFunctionName, '']]
+  EnablePersonalStories: !And
+    - !Condition EnableStoryFeatures
+    - !Equals [!Ref PersonalStoriesEnabled, 'true']
 
 Resources:
   WritingApi:
@@ -31,7 +39,7 @@ Resources:
       CorsConfiguration:
         AllowOrigins:
           - !Ref FrontendOrigin
-        AllowMethods: [GET, POST]
+        AllowMethods: [GET, POST, PUT]
         AllowHeaders: [authorization, content-type]
         MaxAge: 300
 
@@ -66,7 +74,7 @@ Resources:
       AuthorizationType: JWT
       AuthorizerId: !Ref UserPoolAuthorizer
       AuthorizationScopes: [openid]
-      Target: !Sub integrations/${GeneratorIntegration}
+      Target: !If [EnablePersonalStories, !Sub 'integrations/${StoryFeaturesIntegration}', !Sub 'integrations/${GeneratorIntegration}']
 
   ApiInvokePermission:
     Type: AWS::Lambda::Permission
@@ -125,6 +133,75 @@ Resources:
       FunctionName: !Ref StoryFeaturesFunctionName
       Principal: apigateway.amazonaws.com
       SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${WritingApi}/$default/POST/speech'
+
+  HistoryRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Condition: EnablePersonalStories
+    Properties:
+      ApiId: !Ref WritingApi
+      RouteKey: GET /history
+      AuthorizationType: JWT
+      AuthorizerId: !Ref UserPoolAuthorizer
+      AuthorizationScopes: [openid]
+      Target: !Sub integrations/${StoryFeaturesIntegration}
+
+  SchedulesRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Condition: EnablePersonalStories
+    Properties:
+      ApiId: !Ref WritingApi
+      RouteKey: GET /schedules
+      AuthorizationType: JWT
+      AuthorizerId: !Ref UserPoolAuthorizer
+      AuthorizationScopes: [openid]
+      Target: !Sub integrations/${StoryFeaturesIntegration}
+
+  SaveScheduleRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Condition: EnablePersonalStories
+    Properties:
+      ApiId: !Ref WritingApi
+      RouteKey: PUT /schedules/{slot}
+      AuthorizationType: JWT
+      AuthorizerId: !Ref UserPoolAuthorizer
+      AuthorizationScopes: [openid]
+      Target: !Sub integrations/${StoryFeaturesIntegration}
+
+  HistoryPermission:
+    Type: AWS::Lambda::Permission
+    Condition: EnablePersonalStories
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref StoryFeaturesFunctionName
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${WritingApi}/$default/GET/history'
+
+  SchedulesPermission:
+    Type: AWS::Lambda::Permission
+    Condition: EnablePersonalStories
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref StoryFeaturesFunctionName
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${WritingApi}/$default/GET/schedules'
+
+  SaveSchedulePermission:
+    Type: AWS::Lambda::Permission
+    Condition: EnablePersonalStories
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref StoryFeaturesFunctionName
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${WritingApi}/$default/PUT/schedules/*'
+
+  RecordGenerationPermission:
+    Type: AWS::Lambda::Permission
+    Condition: EnablePersonalStories
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref StoryFeaturesFunctionName
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${WritingApi}/$default/POST/generate'
 
   DefaultStage:
     Type: AWS::ApiGatewayV2::Stage

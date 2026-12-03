@@ -36,6 +36,7 @@
       </div>
       <div class="header-actions">
         <button type="button" class="btn-ghost" id="daily-story-btn" hidden>Daily Story</button>
+        <button type="button" class="btn-ghost" id="history-btn" aria-controls="history-pane" hidden>History</button>
         <button type="button" class="btn-ghost" id="account-button">Account</button>
         <button type="button" class="btn-ghost" id="new-creation-btn">+ New Creation</button>
       </div>
@@ -194,8 +195,55 @@
         </div>
       </section>
 
+      <aside class="pane history-pane" id="history-pane" aria-labelledby="history-title" hidden>
+        <div class="feature-bar">
+          <h2 class="section-title" id="history-title">Your writing</h2>
+          <button type="button" class="btn-ghost" id="history-refresh">Refresh</button>
+        </div>
+        <p class="feature-status" id="history-status" role="status"></p>
+        <ul id="history-list" class="history-list"></ul>
+        <button type="button" class="btn-ghost" id="history-more" hidden>Load older writing</button>
+      </aside>
+
     </main>
   </div>
+
+  <dialog id="schedule-dialog" class="schedule-dialog" aria-labelledby="schedule-title">
+    <div class="feature-bar">
+      <h2 id="schedule-title">Daily Story</h2>
+      <form method="dialog"><button type="submit" class="btn-ghost">Close</button></form>
+    </div>
+    <label for="schedule-slot">Schedule</label>
+    <select id="schedule-slot"></select>
+    <form id="schedule-form" hidden>
+      <div class="schedule-fields">
+        <label>Time <input id="schedule-time" type="time" required></label>
+        <label>Time zone <input id="schedule-zone" list="schedule-zones" maxlength="80" required></label>
+        <datalist id="schedule-zones"><option value="Asia/Kolkata"><option value="UTC"></datalist>
+        <label>Frequency
+          <select id="schedule-frequency">
+            <option value="daily">Every day</option><option value="weekdays">Weekdays</option><option value="weekly">Once a week</option>
+          </select>
+        </label>
+        <label id="schedule-weekday-field" hidden>Day of week
+          <select id="schedule-weekday">
+            <option value="0">Monday</option><option value="1">Tuesday</option><option value="2">Wednesday</option>
+            <option value="3">Thursday</option><option value="4">Friday</option><option value="5">Saturday</option><option value="6">Sunday</option>
+          </select>
+        </label>
+        <label>What to write
+          <select id="schedule-format"><option value="poem">Short poem</option><option value="story">Short story</option></select>
+        </label>
+      </div>
+      <label class="schedule-check"><input id="schedule-email" type="checkbox"> Email my verified account address</label>
+      <label class="schedule-check"><input id="schedule-enabled" type="checkbox"> Schedule active</label>
+      <div class="feature-bar schedule-actions">
+        <button type="submit" class="create-btn" id="schedule-save">Save schedule</button>
+        <button type="button" class="btn-ghost" id="schedule-remove">Remove</button>
+      </div>
+    </form>
+    <p class="feature-status" id="schedule-status" role="status"></p>
+  </dialog>
 
   <script src="auth-config.js"></script>
   <script src="entry.js"></script>

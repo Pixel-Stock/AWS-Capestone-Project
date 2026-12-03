@@ -14,6 +14,7 @@
   accountButton.addEventListener('click', () => {
     if (accessToken) {
       accessToken = null;
+      window.dispatchEvent(new Event('inkling-account-change'));
       screen.hidden = false;
       accountButton.textContent = 'Account';
       const url = new URL('/logout', config.domain);
@@ -47,6 +48,7 @@
     const user = await userResponse.json();
     if (!user.sub) throw new Error('Unable to verify your account. Please try again.');
     accessToken = tokens.access_token;
+    window.dispatchEvent(new Event('inkling-account-change'));
     sessionStorage.removeItem('inkling-guest');
     accountButton.textContent = 'Sign out';
     screen.hidden = true;

@@ -26,26 +26,34 @@ def client(service):
 
 
 def generate_story(day):
+    format_ = 'poem'
     prompt = {
         'theme': f'An uplifting story about {THEMES[day.toordinal() % len(THEMES)]}.',
-        'format': 'story', 'length': 'short', 'mood': 'cozy',
+        'format': format_, 'length': 'short', 'mood': 'cozy',
         'tone': 'gentle', 'style': 'lyrical', 'perspective': 'third',
     }
-    result = client('lambda').invoke(
-        FunctionName=os.environ['WRITER_ARN'], InvocationType='RequestResponse',
-        Payload=json.dumps({'body': json.dumps(prompt)}).encode(),
-    )
-    with result['Payload'] as payload:
-        response = json.load(payload)
-    if result.get('FunctionError') or response.get('statusCode') != 200:
+    response = invoke_writer({'body': json.dumps(prompt)})
+    if response.get('statusCode') != 200:
         raise RuntimeError('Inkling writer did not return a successful story.')
     story = json.loads(response['body'])
     if not story.get('title') or not story.get('text'):
         raise RuntimeError('Inkling writer returned an empty story.')
     return {
         'id': story['id'], 'title': story['title'], 'text': story['text'],
-        'format': 'story', 'length': 'short', 'mood': 'cozy', 'storyDate': day.isoformat(),
+        'format': format_, 'length': 'short', 'mood': 'cozy', 'storyDate': day.isoformat(),
     }
+
+
+def invoke_writer(event):
+    result = client('lambda').invoke(
+        FunctionName=os.environ['WRITER_ARN'], InvocationType='RequestResponse',
+        Payload=json.dumps({'body': event.get('body'), 'isBase64Encoded': bool(event.get('isBase64Encoded'))}).encode(),
+    )
+    with result['Payload'] as payload:
+        response = json.load(payload)
+    if result.get('FunctionError'):
+        raise RuntimeError('Inkling writer could not complete the request.')
+    return response
 
 
 def archive_story(day, bucket, object_key):
@@ -71,7 +79,7 @@ def archive_story(day, bucket, object_key):
 
 def deliver_email(table, key, story, existing):
     sender, recipient = os.environ['STORY_SENDER'], os.environ['STORY_RECIPIENT']
-    if not sender or existing.get('emailStatus') == 'sent':
+    if not sender or not recipient or existing.get('emailStatus') == 'sent':
         return
     # SES does not provide an idempotency key. Keep an ambiguous send claimed for review.
     try:
@@ -110,7 +118,12 @@ def handler(event, context):
     table = boto3.resource('dynamodb').Table(os.environ['STORY_TABLE'])
     bucket = os.environ['STORY_BUCKET']
     for message in event['Records']:
-        scheduled = datetime.fromisoformat(json.loads(message['body'])['scheduledTime'])
+        job = json.loads(message['body'])
+        if 'owner' in job:
+            from backend.account_stories import process_job
+            process_job(job)
+            continue
+        scheduled = datetime.fromisoformat(job['scheduledTime'])
         if scheduled.utcoffset() is None:
             raise ValueError('scheduledTime must include a time zone.')
         day = scheduled.astimezone(INDIA).date()

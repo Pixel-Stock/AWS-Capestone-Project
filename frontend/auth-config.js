@@ -5,5 +5,6 @@ window.INKLING_AUTH = {
   redirectUri: 'https://d1fozl1svxxpkg.cloudfront.net/',
   scopes: 'openid email',
   apiUrl: 'https://5txbuhlw38.execute-api.ap-south-1.amazonaws.com/generate',
-  storyFeaturesEnabled: false
+  storyFeaturesEnabled: false,
+  personalStoriesEnabled: false
 };
