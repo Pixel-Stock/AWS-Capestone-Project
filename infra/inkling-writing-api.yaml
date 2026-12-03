@@ -1,0 +1,86 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Connect Inkling's existing Cognito user pool and Groq Lambda through an authenticated HTTP API.
+
+Parameters:
+  GeneratorFunctionName:
+    Type: String
+    Default: inkling-groq-generator
+  CognitoUserPoolId:
+    Type: String
+    Default: ap-south-1_IK4DExFfM
+  CognitoAppClientId:
+    Type: String
+    Default: 4apc49n9hmjlasrletlcdinn50
+  FrontendOrigin:
+    Type: String
+    Default: https://d1fozl1svxxpkg.cloudfront.net
+
+Resources:
+  WritingApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: inkling-writing-api
+      ProtocolType: HTTP
+      CorsConfiguration:
+        AllowOrigins:
+          - !Ref FrontendOrigin
+        AllowMethods: [POST]
+        AllowHeaders: [authorization, content-type]
+        MaxAge: 300
+
+  UserPoolAuthorizer:
+    Type: AWS::ApiGatewayV2::Authorizer
+    Properties:
+      ApiId: !Ref WritingApi
+      Name: inkling-cognito
+      AuthorizerType: JWT
+      IdentitySource:
+        - '$request.header.Authorization'
+      JwtConfiguration:
+        Issuer: !Sub https://cognito-idp.${AWS::Region}.${AWS::URLSuffix}/${CognitoUserPoolId}
+        Audience:
+          - !Ref CognitoAppClientId
+
+  GeneratorIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref WritingApi
+      IntegrationType: AWS_PROXY
+      IntegrationMethod: POST
+      IntegrationUri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${GeneratorFunctionName}/invocations
+      PayloadFormatVersion: '2.0'
+      TimeoutInMillis: 29000
+
+  GenerateRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref WritingApi
+      RouteKey: POST /generate
+      AuthorizationType: JWT
+      AuthorizerId: !Ref UserPoolAuthorizer
+      AuthorizationScopes: [openid]
+      Target: !Sub integrations/${GeneratorIntegration}
+
+  ApiInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref GeneratorFunctionName
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${WritingApi}/$default/POST/generate'
+
+  DefaultStage:
+    Type: AWS::ApiGatewayV2::Stage
+    DependsOn: [GenerateRoute, ApiInvokePermission]
+    Properties:
+      ApiId: !Ref WritingApi
+      StageName: '$default'
+      AutoDeploy: true
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 2
+        ThrottlingRateLimit: 1
+
+Outputs:
+  GenerateUrl:
+    Description: Set frontend/auth-config.js apiUrl to this exact URL.
+    Value: !Sub '${WritingApi.ApiEndpoint}/generate'
