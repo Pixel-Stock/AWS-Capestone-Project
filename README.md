@@ -1,23 +1,22 @@
 # Inkling ✦
 
-**Inkling** is a cozy, literary workspace powered by Amazon Bedrock. Type a name, a theme, and a mood, and get back an original short poem or story written live by an AI model.
+Inkling is a creative writing workspace. Give it a name, a theme and a mood to generate an original poem or short story. The hosted app uses Cognito sign-in and a Python Lambda that calls Groq.
 
-**Live Demo:** [https://main.d2skrf9bjoodwf.amplifyapp.com/](https://main.d2skrf9bjoodwf.amplifyapp.com/)
+[Open Inkling](https://d1fozl1svxxpkg.cloudfront.net/)
 
-Created for the **AWS Builder Center Weekend Challenge: Build a Creative App**.
+## Run locally
 
-## Architecture
-- **Frontend**: Vanilla HTML/CSS/JS (no framework required). Designed with a dual-pane workspace aesthetic.
-- **Backend**: AWS Lambda (Python 3.12) using a Function URL.
-- **AI Engine**: Amazon Bedrock (`amazon.nova-2-lite-v1:0`).
+```sh
+npm install
+npm start
+```
 
-## Running Locally
-1. Install dependencies for the local mock server:
-   ```bash
-   npm install
-   ```
-2. Start the local server:
-   ```bash
-   npm start
-   ```
-3. Open `http://localhost:3000` in your browser.
+Open `http://localhost:3000` and choose **Continue as guest** to try the local mock writer. A signed-in account is required for live generation on the hosted site.
+
+## AWS architecture
+
+- S3 stores the frontend files and CloudFront serves them over HTTPS.
+- Cognito manages user accounts. API Gateway verifies the Cognito access token before forwarding the generation request to Lambda.
+- The optional daily story stack uses EventBridge Scheduler, SQS, DynamoDB and private S3 storage. It can email the story through SES. Amazon Polly provides neural narration through the same authenticated API.
+
+See [Daily Story deployment and operations](docs/story-features.md) for setup, verification and recovery.

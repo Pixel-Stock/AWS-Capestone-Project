@@ -93,7 +93,10 @@ body {
 
 .brand-icon { color: var(--accent); }
 
-.header-actions { display: flex; align-items: center; gap: 16px; }
+.header-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 16px; }
+.btn-ghost[hidden], .action-link[hidden] { display: none; }
+.speech-status { font-size: 0.875rem; margin: 0.5rem 0 0; }
+.speech-status:empty { margin: 0; }
 
 .btn-ghost {
   background: none;

@@ -4,5 +4,6 @@ window.INKLING_AUTH = {
   clientId: '4apc49n9hmjlasrletlcdinn50',
   redirectUri: 'https://d1fozl1svxxpkg.cloudfront.net/',
   scopes: 'openid email',
-  apiUrl: 'https://5txbuhlw38.execute-api.ap-south-1.amazonaws.com/generate'
+  apiUrl: 'https://5txbuhlw38.execute-api.ap-south-1.amazonaws.com/generate',
+  storyFeaturesEnabled: false
 };
