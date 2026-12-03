@@ -16,13 +16,16 @@ class InputContractTests(unittest.TestCase):
             self.assertEqual(caught.exception.status, status)
 
     def test_unicode_and_length_boundaries(self):
-        for size, accepted in ((60, True), (61, False)):
-            raw = json.dumps({"name": "अ" * size}, ensure_ascii=False).encode()
-            if accepted:
-                self.assertEqual(len(validate_body(raw)["name"]), size)
-            else:
-                with self.assertRaises(InputError):
-                    validate_body(raw)
+        for field, character, limit in (("name", "अ", 60), ("theme", "🌧", 100)):
+            with self.subTest(field=field):
+                value = character * limit
+                raw = json.dumps({field: f" {value} "}, ensure_ascii=False).encode()
+                self.assertEqual(validate_body(raw)[field], value)
+
+                too_long = json.dumps({field: value + character}, ensure_ascii=False).encode()
+                with self.assertRaises(InputError) as error:
+                    validate_body(too_long)
+                self.assertEqual(error.exception.status, 422)
 
 
 if __name__ == "__main__":

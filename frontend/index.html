@@ -53,12 +53,14 @@
           
           <div class="form-group">
             <label for="input-name">Name or dedicatee</label>
-            <input type="text" id="input-name" name="name" class="input-field" placeholder="e.g. Anya, a sleepy fox, yourself..." maxlength="80" autocomplete="off" spellcheck="false" />
+            <input type="text" id="input-name" name="name" class="input-field" placeholder="e.g. Anya, a sleepy fox, yourself..." data-character-limit="60" aria-describedby="name-limit" autocomplete="off" spellcheck="false" />
+            <p class="input-hint" id="name-limit" role="status">Up to 60 characters.</p>
           </div>
 
           <div class="form-group">
             <label for="input-theme">Theme or topic</label>
-            <input type="text" id="input-theme" name="theme" class="input-field" placeholder="e.g. a rainy afternoon in a bookshop..." maxlength="120" autocomplete="off" spellcheck="false" />
+            <input type="text" id="input-theme" name="theme" class="input-field" placeholder="e.g. a rainy afternoon in a bookshop..." data-character-limit="100" aria-describedby="theme-limit" autocomplete="off" spellcheck="false" />
+            <p class="input-hint" id="theme-limit" role="status">Up to 100 characters.</p>
           </div>
 
           <div class="form-group">

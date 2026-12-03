@@ -26,6 +26,7 @@ const moodSelect   = document.getElementById('input-mood');
 const toneSelect   = document.getElementById('input-tone');
 const styleSelect  = document.getElementById('input-style');
 const perspSelect  = document.getElementById('input-perspective');
+const writingFields = [nameInput, themeInput];
 
 // View States
 const viewEmpty    = document.getElementById('view-empty');
@@ -96,6 +97,21 @@ setupToggleGroup('#toggle-poem, #toggle-story', 'format');
 setupToggleGroup('#toggle-short, #toggle-long', 'length');
 
 // ── Form Submit ────────────────────────────────────────────
+function checkWritingLength(field) {
+  const limit = Number(field.dataset.characterLimit);
+  const length = Array.from(field.value.trim()).length;
+  const invalid = length > limit;
+  field.setAttribute('aria-invalid', String(invalid));
+  const hint = document.getElementById(field.getAttribute('aria-describedby'));
+  const message = invalid ? `Use ${limit} characters or fewer (${length} entered).` : `Up to ${limit} characters.`;
+  if (hint.textContent !== message) hint.textContent = message;
+  return !invalid;
+}
+
+for (const field of writingFields) {
+  field.addEventListener('input', () => checkWritingLength(field));
+}
+
 form.addEventListener('submit', async (e) => {
   e.preventDefault();
   if (state.loading) return;
@@ -116,6 +132,7 @@ dailyBtn.addEventListener('click', () => PERSONAL_STORIES_ENABLED ? openSchedule
 newBtn.addEventListener('click', () => {
   if (state.loading) return;
   form.reset();
+  writingFields.forEach(checkWritingLength);
   // reset toggles if needed, but keeping them as is works fine too
   state.lastResult = null;
   showView('view-empty');
@@ -125,6 +142,11 @@ newBtn.addEventListener('click', () => {
 // ── Core: Generate ─────────────────────────────────────────
 async function generate() {
   if (state.loading) return;
+  const invalidField = writingFields.find(field => !checkWritingLength(field));
+  if (invalidField) {
+    invalidField.focus();
+    return;
+  }
   retry = generate;
   const payload = {
     name:        nameInput.value.trim() || undefined,

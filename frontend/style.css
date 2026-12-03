@@ -179,6 +179,9 @@ label {
 
 .input-field::placeholder { color: var(--text-muted); }
 .input-field:focus { border-color: var(--border-focus); }
+.input-hint { margin-top: 4px; color: var(--text-secondary); font-size: 0.8rem; }
+.input-field[aria-invalid="true"] { border-color: var(--accent-secondary); }
+.input-field[aria-invalid="true"] + .input-hint { color: var(--accent-secondary); }
 
 /* Select Arrow */
 .select-wrapper { position: relative; }
